@@ -1,0 +1,285 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Improved Poker FX</title>
+<style>
+body{background:#0b6623;color:white;font-family:Arial;text-align:center;margin:0}
+.container{display:flex;flex-direction:column;height:100vh;justify-content:space-between}
+.row{display:flex;justify-content:center;flex-wrap:wrap}
+.card{width:18vw;max-width:80px;margin:4px;transition:transform 0.2s}
+.card:hover{transform:scale(1.1)}
+.selected{outline:3px solid yellow}
+button{flex:1 1 45%;padding:12px;margin:4px;font-size:16px;border-radius:10px}
+input{width:80%;padding:10px;font-size:18px}
+.flip{animation:flip 0.4s}
+@keyframes flip{0%{transform:rotateY(90deg);}100%{transform:rotateY(0);}}
+.win{color:gold;animation:pop 0.5s}
+.lose{color:red;animation:shake 0.4s}
+.draw{color:white}
+@keyframes pop{0%{transform:scale(1)}50%{transform:scale(1.3)}100%{transform:scale(1)}}
+@keyframes shake{0%{transform:translateX(0)}25%{transform:translateX(-5px)}50%{transform:translateX(5px)}75%{transform:translateX(-5px)}100%{transform:translateX(0)}}
+.glow{animation:glow 0.6s alternate infinite}
+@keyframes glow{from{filter:brightness(1)}to{filter:brightness(1.8)}}
+#confetti{position:fixed;top:0;left:0;width:100%;height:100%;pointer-events:none}
+</style>
+</head>
+<body>
+<canvas id="confetti"></canvas>
+<div class="container">
+<div>
+<h2>CPU</h2>
+<div id="cpuArea" class="row"></div>
+</div>
+<div>
+<h3 id="chips"></h3>
+<h2>PLAYER</h2>
+<div id="playerArea" class="row"></div>
+<h3 id="handName"></h3>
+</div>
+<div>
+<input type="number" id="raiseAmount" value="20" min="10">
+<div class="controls" id="controls">
+<button onclick="exchange()">交換</button>
+<button onclick="call()">コール</button>
+<button onclick="raiseBet()">レイズ</button>
+<button onclick="fold()">フォールド</button>
+<button onclick="allIn()">オールイン</button>
+</div>
+<h2 id="result"></h2>
+</div>
+</div>
+<script>
+const suits=["S","H","D","C"]
+const ranks=["2","3","4","5","6","7","8","9","10","J","Q","K","A"]
+let deck=[],player=[],cpu=[],selected=[false,false,false,false,false]
+let playerChips=200,cpuChips=200,currentBet=10
+
+let hasExchanged=false
+let roundActive=true
+
+function setControls(enabled){document.querySelectorAll('#controls button').forEach(b=>b.disabled=!enabled)}
+function playSound(url){new Audio(url).play()}
+function cardImage(card){let r=card.rank==="10"?"0":card.rank;return "https://deckofcardsapi.com/static/img/"+r+card.suit+".png"}
+function createDeck(){deck=[];for(let s of suits)for(let r of ranks)deck.push({rank:r,suit:s})}
+function shuffle(){for(let i=deck.length-1;i>0;i--){let j=Math.floor(Math.random()*(i+1));[deck[i],deck[j]]=[deck[j],deck[i]]}}
+
+function startRound(){
+  // 演出リセット
+  result.className=""
+  // glow削除
+  document.querySelectorAll('.card').forEach(c=>c.classList.remove('glow'))
+  // 選択状態（黄色枠）もリセット
+  selected=[false,false,false,false,false]
+
+  if(playerChips<=0){result.innerText="GAME OVER";return}
+  if(cpuChips<=0){result.innerText="YOU WIN!";return}
+  createDeck();shuffle();
+  player=[];cpu=[];
+  selected=[false,false,false,false,false]
+  hasExchanged=false
+  roundActive=true
+  setControls(true)
+  for(let i=0;i<5;i++){player.push(deck.pop());cpu.push(deck.pop())}
+  draw(false)
+  result.innerText=""
+  handName.innerText=""
+}
+
+function draw(showCPU){
+  playerArea.innerHTML="";cpuArea.innerHTML=""
+  player.forEach((card,i)=>{
+    let img=document.createElement("img")
+    img.src=cardImage(card)
+    img.className="card"+(selected[i]?" selected":"")
+    img.onclick=()=>{if(!roundActive)return;selected[i]=!selected[i];playSound("https://www.soundjay.com/buttons/button-16.mp3");draw(false)}
+    playerArea.appendChild(img)
+  })
+  cpu.forEach((card)=>{
+    let img=document.createElement("img")
+    img.src=showCPU?cardImage(card):"https://deckofcardsapi.com/static/img/back.png"
+    img.className="card"+(showCPU?" flip":"")
+    cpuArea.appendChild(img)
+  })
+  chips.innerText="Player:"+playerChips+" CPU:"+cpuChips
+  if(player.length===5){let h=evaluate(player);handName.innerText="役: "+h.name}
+}
+
+function exchange(){if(!roundActive||hasExchanged)return;for(let i=0;i<5;i++) if(selected[i]) player[i]=deck.pop();cpuExchange();hasExchanged=true;selected=[false,false,false,false,false];playSound("https://www.soundjay.com/card/card-slide-1.mp3");draw(false)}
+function cpuExchange(){let counts={};cpu.forEach(c=>{let v=value(c.rank);counts[v]=(counts[v]||0)+1});cpu=cpu.map(c=>{let v=value(c.rank);if(counts[v]>=2) return c;return deck.pop()})}
+function value(r){return ranks.indexOf(r)+2}
+
+function evaluate(hand){
+  let v=hand.map(c=>value(c.rank)).sort((a,b)=>b-a)
+  let cts={};v.forEach(x=>cts[x]=(cts[x]||0)+1)
+  let f=Object.values(cts).sort()
+  let flush=hand.every(c=>c.suit===hand[0].suit)
+  let normal=true
+  for(let i=0;i<4;i++) if(v[i]-1!==v[i+1]) normal=false
+  let wheel=JSON.stringify(v.slice().sort((a,b)=>a-b))===JSON.stringify([2,3,4,5,14])
+  let straight=normal||wheel
+  if(straight&&flush) return {rank:8,name:"ストレートフラッシュ"}
+  if(f.includes(4)) return {rank:7,name:"フォーカード"}
+  if(f[0]==2&&f[1]==3) return {rank:6,name:"フルハウス"}
+  if(flush) return {rank:5,name:"フラッシュ"}
+  if(straight) return {rank:4,name:"ストレート"}
+  if(f.includes(3)) return {rank:3,name:"スリーカード"}
+  if(f.filter(x=>x==2).length==2) return {rank:2,name:"ツーペア"}
+  if(f.includes(2)) return {rank:1,name:"ワンペア"}
+  return {rank:0,name:"ハイカード"}
+}
+
+// 完全比較ロジック（全役対応・キッカー含む）
+function compareHands(p,c){
+  const pv=p.map(x=>value(x.rank))
+  const cv=c.map(x=>value(x.rank))
+
+  const count=(arr)=>arr.reduce((m,v)=>{m[v]=(m[v]||0)+1;return m},{})
+  const pm=count(pv)
+  const cm=count(cv)
+
+  const sortKey=(m)=>Object.entries(m)
+    .map(([v,c])=>({v:parseInt(v),c}))
+    .sort((a,b)=> (b.c-a.c)||(b.v-a.v))
+
+  const ps=sortKey(pm)
+  const cs=sortKey(cm)
+
+  for(let i=0;i<ps.length;i++){
+    if(ps[i].c!==cs[i].c) return ps[i].c>cs[i].c?1:-1
+    if(ps[i].v!==cs[i].v) return ps[i].v>cs[i].v?1:-1
+  }
+
+  const normalizeStraight=(arr)=>{
+    const s=[...arr].sort((a,b)=>a-b)
+    if(JSON.stringify(s)===JSON.stringify([2,3,4,5,14])){
+      return [5,4,3,2,1]
+    }
+    return [...arr].sort((a,b)=>b-a)
+  }
+
+  const pSorted=normalizeStraight(pv)
+  const cSorted=normalizeStraight(cv)
+
+  for(let i=0;i<5;i++){
+    if(pSorted[i]>cSorted[i]) return 1
+    if(pSorted[i]<cSorted[i]) return -1
+  }
+
+  return 0
+}
+
+
+let confettiInterval=null
+
+function showConfetti(){
+  const canvas=document.getElementById("confetti")
+  const ctx=canvas.getContext("2d")
+  canvas.width=window.innerWidth
+  canvas.height=window.innerHeight
+
+  let pieces=[]
+  for(let i=0;i<100;i++){
+    pieces.push({x:Math.random()*canvas.width,y:Math.random()*canvas.height,r:Math.random()*6+2})
+  }
+
+  let t=0
+
+  if(confettiInterval) clearInterval(confettiInterval)
+
+  confettiInterval=setInterval(()=>{
+    ctx.clearRect(0,0,canvas.width,canvas.height)
+    ctx.fillStyle="yellow"
+    pieces.forEach(p=>{
+      ctx.beginPath()
+      ctx.arc(p.x,p.y,p.r,0,Math.PI*2)
+      ctx.fill()
+    })
+    t++
+    if(t>30){
+      clearInterval(confettiInterval)
+      ctx.clearRect(0,0,canvas.width,canvas.height)
+    }
+  },30)
+}
+
+// ★ 役ごとの演出
+function playHandEffect(name){
+  // いったん全部消す
+  document.querySelectorAll('.card').forEach(c=>c.classList.remove('glow'))
+
+  if(name==="フルハウス"){
+    playSound("https://www.soundjay.com/human/applause-8.mp3")
+    document.querySelectorAll('#playerArea img').forEach(c=>c.classList.add('glow'))
+  }
+  else if(name==="フォーカード"){
+    playSound("https://www.soundjay.com/button/beep-07.mp3")
+  }
+  else if(name==="ストレート"){
+    playSound("https://www.soundjay.com/button/button-09.mp3")
+  }
+  else if(name==="フラッシュ"){
+    showConfetti()
+  }
+  else if(name==="ストレートフラッシュ"){
+    showConfetti()
+    playSound("https://www.soundjay.com/human/cheering-01.mp3")
+    document.querySelectorAll('#playerArea img').forEach(c=>c.classList.add('glow'))
+  }
+}
+
+function showdown(){
+  if(!roundActive) return
+  roundActive=false
+  setControls(false)
+
+  draw(true)
+  let p=evaluate(player)
+  let c=evaluate(cpu)
+  let bet=currentBet
+  result.className=""
+
+  if(p.rank>c.rank){
+    result.innerText="YOU WIN ("+p.name+")"
+    result.classList.add("win")
+    playHandEffect(p.name)
+    playerChips+=bet;cpuChips-=bet
+  }
+  else if(p.rank<c.rank){
+    result.innerText="CPU WIN ("+c.name+")"
+    result.classList.add("lose")
+    playSound("https://www.soundjay.com/button/beep-10.mp3")
+    playerChips-=bet;cpuChips+=bet
+  }
+  else{
+    let res=compareHands(player,cpu)
+    if(res>0){
+      result.innerText="YOU WIN (キッカー)"
+      result.classList.add("win")
+      showConfetti()
+      playerChips+=bet;cpuChips-=bet
+    }
+    else if(res<0){
+      result.innerText="CPU WIN (キッカー)"
+      result.classList.add("lose")
+      playerChips-=bet;cpuChips+=bet
+    }
+    else{
+      result.innerText="完全引き分け"
+      result.classList.add("draw")
+    }
+  }
+    draw(true)
+  setTimeout(startRound,1000)
+}
+
+function call(){currentBet=10;showdown()}
+function raiseBet(){let amount=parseInt(raiseAmount.value);currentBet=Math.min(amount,playerChips,cpuChips);showdown()}
+function fold(){if(!roundActive) return;roundActive=false;setControls(false);playerChips-=10;cpuChips+=10;result.innerText="フォールド";result.classList.add("lose");draw(false);setTimeout(startRound,1000)}
+function allIn(){currentBet=Math.min(playerChips,cpuChips);result.innerText="オールイン!!";playSound("https://www.soundjay.com/button/beep-07.mp3");showdown()}
+
+startRound()
+</script>
+</body>
+</html>
